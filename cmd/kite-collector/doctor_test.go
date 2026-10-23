@@ -99,6 +99,32 @@ func TestDoctorDatabaseCheck_MissingIsAWarnNotAFailure(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "doctor must be read-only and never create the DB")
 }
 
+func TestDoctorDatabaseCheck_ReportsAReplacedCorruptDatabase(t *testing.T) {
+	dbPath := seedDiffDB(t, t.TempDir())
+	raw, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+	raw[len(raw)/2] ^= 0x01
+	require.NoError(t, os.WriteFile(dbPath, raw, 0o600)) // #nosec G703 -- dbPath is a test-local temp path
+
+	c := doctorDatabaseCheck(context.Background(), dbPath)
+	assert.Equal(t, doctorWarn, c.Status)
+	assert.Contains(t, c.Detail, "replaced a corrupt database, kept at "+dbPath+".corrupt-")
+	assert.Contains(t, c.Hint, "rebuilds the inventory")
+}
+
+func TestDoctorDatabaseCheck_KeyMismatchNamesTheIdentity(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := seedDiffDB(t, dir)
+	// A regenerated identity derives a different storage key.
+	require.NoError(t, os.Remove(filepath.Join(dir, "identity.json")))
+
+	c := doctorDatabaseCheck(context.Background(), dbPath)
+	assert.Equal(t, doctorFail, c.Status)
+	assert.Contains(t, c.Detail, "the identity in "+dir+" did not write it")
+	assert.Contains(t, c.Hint, "identity.data_dir")
+	assert.Empty(t, sqlite.QuarantinedBackups(dbPath), "an intact database is never moved aside")
+}
+
 func TestDoctorConnectivityChecks_PlainHTTPEndpoint(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/logs" && r.Method == http.MethodPost {

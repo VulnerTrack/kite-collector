@@ -8,6 +8,8 @@
 *.so
 *.dylib
 *.db
+*.db.keyid
+*.db.corrupt-*
 
 # Windows resource files generated from cmd/kite-collector/app.manifest
 # by `make windows-resources` (or the goreleaser before-hook). They embed

@@ -174,6 +174,10 @@ func workingPath(encPath string, logger *slog.Logger) (path string, onRAMDisk bo
 // open, the store joins that process's working copy instead of decrypting
 // over it (see workingCopyShare).
 //
+// A database that proves corrupt at open is moved aside as
+// encPath.corrupt-<UTC time> and replaced by a new, empty one, so the
+// service starts instead of failing on every restart.
+//
 // keyBackend is the identity backend name ("tpm", "keyring", "file")
 // and controls whether a security warning is emitted at startup.
 func NewEncrypted(encPath string, key []byte, keyBackend string, logger *slog.Logger) (*EncryptedStore, error) {
@@ -204,25 +208,23 @@ func NewEncrypted(encPath string, key []byte, keyBackend string, logger *slog.Lo
 	if err != nil {
 		return nil, fmt.Errorf("encrypted store: %w", err)
 	}
+	var inner *SQLiteStore
 	if first {
-		err = populateWorkingCopy(encPath, workPath, key, onRAMDisk, logger)
+		inner, err = openFirstHolder(encPath, workPath, key, onRAMDisk, logger)
 	} else {
 		logger.Info("joining the working copy another process has open",
 			"code", string(LogCodeEncryptedJoinedWorkingCopy),
 			"enc_path", encPath,
 			"work_path", workPath)
+		if err = checkJoinKey(encPath, key); err == nil {
+			inner, err = New(workPath)
+		}
 	}
 	if err != nil {
 		share.done()
 		return nil, err
 	}
 	share.opened()
-
-	inner, err := New(workPath)
-	if err != nil {
-		share.done()
-		return nil, err
-	}
 
 	return &EncryptedStore{
 		Store:      inner,
@@ -234,6 +236,48 @@ func NewEncrypted(encPath string, key []byte, keyBackend string, logger *slog.Lo
 		keyBackend: keyBackend,
 		useRAMDisk: onRAMDisk,
 	}, nil
+}
+
+// openFirstHolder populates and opens the working copy, replacing a
+// corrupt database with a new one. It runs under the share's gate, so no
+// other process is attached while the database is checked or moved aside.
+func openFirstHolder(encPath, workPath string, key []byte, onRAMDisk bool, logger *slog.Logger) (*SQLiteStore, error) {
+	inner, err := populateAndCheck(encPath, workPath, key, onRAMDisk, logger)
+	if errors.Is(err, errCorruptDatabase) {
+		backup, qerr := quarantineAtRest(encPath, workPath, key, logger)
+		if qerr != nil {
+			return nil, errors.Join(err, qerr)
+		}
+		logger.Error("database is corrupt; moved it aside and starting a new one (inventory rebuilds on the next scans)",
+			"code", string(LogCodeEncryptedQuarantinedCorrupt),
+			"enc_path", encPath,
+			"backup_path", backup,
+			"error", err)
+		inner, err = New(workPath)
+	}
+	if err != nil {
+		return nil, err
+	}
+	recordKeyID(encPath, key, logger)
+	return inner, nil
+}
+
+func populateAndCheck(encPath, workPath string, key []byte, onRAMDisk bool, logger *slog.Logger) (*SQLiteStore, error) {
+	if err := populateWorkingCopy(encPath, workPath, key, onRAMDisk, logger); err != nil {
+		return nil, err
+	}
+	inner, err := New(workPath)
+	if err != nil {
+		if isCorruptSQLiteErr(err) {
+			return nil, fmt.Errorf("encrypted store: %w: %w", errCorruptDatabase, err)
+		}
+		return nil, err
+	}
+	if err := inner.quickCheck(context.Background()); err != nil {
+		_ = inner.Close()
+		return nil, fmt.Errorf("encrypted store: %w", err)
+	}
+	return inner, nil
 }
 
 // populateWorkingCopy fills the working copy from the at-rest file for the
@@ -256,6 +300,9 @@ func populateWorkingCopy(encPath, workPath string, key []byte, onRAMDisk bool, l
 			"work_path", workPath,
 			"on_ramdisk", onRAMDisk)
 		if err := DecryptFile(encPath, workPath, key); err != nil {
+			if errors.Is(err, errCiphertextRejected) {
+				return classifyDecryptFailure(encPath, key, err)
+			}
 			return fmt.Errorf("encrypted store: decrypt: %w", err)
 		}
 	case fileExists(encPath):
@@ -282,7 +329,9 @@ func removeStaleWorkingFiles(workPath string) {
 // then removes the plaintext working copy from tmpfs (or fallback path).
 // While other processes still have the working copy open, it snapshots
 // this process's writes to the persistent path instead and leaves the
-// working copy to the last holder.
+// working copy to the last holder. A working copy that fails its integrity
+// check is backed up instead of encrypted back, so it cannot replace the
+// last good snapshot.
 func (es *EncryptedStore) Close() error {
 	if es.share.holders == nil {
 		return nil // already closed
@@ -305,9 +354,29 @@ func (es *EncryptedStore) Close() error {
 		return errors.Join(err, snapErr)
 	}
 
+	var corrupt error
+	if inner, ok := es.Store.(*SQLiteStore); ok {
+		if err := inner.quickCheck(context.Background()); errors.Is(err, errCorruptDatabase) {
+			corrupt = err
+		}
+	}
+
 	// Close the inner SQLite connection first.
 	if err := es.Store.Close(); err != nil {
 		return fmt.Errorf("encrypted store: close inner: %w", err)
+	}
+
+	if corrupt != nil && fileExists(es.encPath) {
+		backup, err := quarantineWorkingCopy(es.encPath, es.workPath, es.key, es.logger)
+		if err != nil {
+			return errors.Join(corrupt, err)
+		}
+		es.logger.Error("working database is corrupt; kept the last snapshot and moved the working copy aside",
+			"code", string(LogCodeEncryptedQuarantinedCorrupt),
+			"enc_path", es.encPath,
+			"backup_path", backup,
+			"error", corrupt)
+		return fmt.Errorf("encrypted store: %w (backed up to %s)", corrupt, backup)
 	}
 
 	// Encrypt working copy → encrypted file on persistent storage.

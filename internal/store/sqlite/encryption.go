@@ -11,6 +11,11 @@ import (
 	"path/filepath"
 )
 
+// errCiphertextRejected marks a decrypt that read the whole file but whose
+// authentication tag did not verify: the file is damaged or was sealed
+// under another key.
+var errCiphertextRejected = errors.New("ciphertext failed authentication")
+
 // securePath resolves and validates a file path, rejecting traversal attempts.
 func securePath(p string) (string, error) {
 	abs, err := filepath.Abs(filepath.Clean(p))
@@ -137,13 +142,13 @@ func DecryptFile(srcPath, dstPath string, key []byte) error {
 
 	nonceSize := gcm.NonceSize()
 	if len(ciphertext) < nonceSize {
-		return errors.New("decrypt: ciphertext too short")
+		return fmt.Errorf("decrypt: ciphertext too short: %w", errCiphertextRejected)
 	}
 
 	nonce, ciphertext := ciphertext[:nonceSize], ciphertext[nonceSize:]
 	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
-		return fmt.Errorf("decrypt: authentication failed: %w", err)
+		return fmt.Errorf("decrypt: %w: %w", errCiphertextRejected, err)
 	}
 
 	if err := os.WriteFile(dst, plaintext, 0o600); err != nil { // #nosec G703 -- dst validated by securePath

@@ -318,6 +318,13 @@ prints the path. Browse and export its tables from the dashboard at
 `sqlite3` while kite-collector has it open:
 [docs/sqlite-cheatsheet.md](docs/sqlite-cheatsheet.md).
 
+If `kite.db` turns out to be corrupt, kite-collector moves it aside as
+`kite.db.corrupt-<UTC time>` (still encrypted; the newest three are kept),
+starts a new database, and rebuilds the inventory on its next scans.
+`kite-collector doctor` reports the replacement. The `kite.db.keyid` file
+beside it records which identity's key encrypted the database, so a database
+written by a different identity is reported, not moved.
+
 ## Platform integration
 
 kite-collector can feed into the [Vulnertrack Intelligence Engine](https://github.com/VulnerTrack/vulnertrack-intelligence-engine) so its inventory becomes the source of truth for downstream tools:

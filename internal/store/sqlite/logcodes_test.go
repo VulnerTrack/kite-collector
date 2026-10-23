@@ -23,6 +23,8 @@ func TestLogCodes_FollowConvention(t *testing.T) {
 		LogCodeEncryptedEncryptingAtRest,
 		LogCodeEncryptedRemoveWorkingFile, LogCodeEncryptedRemoveWorkdir,
 		LogCodeEncryptedJoinedWorkingCopy, LogCodeEncryptedLeftWorkingCopy,
+		LogCodeEncryptedQuarantinedCorrupt, LogCodeEncryptedPruneQuarantineFailed,
+		LogCodeEncryptedKeyIDWriteFailed,
 		LogCodeMigrateChecksumMismatch, LogCodeMigrateApplying,
 		LogCodeMigrateColumnExists, LogCodeMigrateApplied, LogCodeMigrateEntryRemoved,
 	}
@@ -56,6 +58,8 @@ func TestLogCodes_AreUnique(t *testing.T) {
 		LogCodeEncryptedEncryptingAtRest,
 		LogCodeEncryptedRemoveWorkingFile, LogCodeEncryptedRemoveWorkdir,
 		LogCodeEncryptedJoinedWorkingCopy, LogCodeEncryptedLeftWorkingCopy,
+		LogCodeEncryptedQuarantinedCorrupt, LogCodeEncryptedPruneQuarantineFailed,
+		LogCodeEncryptedKeyIDWriteFailed,
 		LogCodeMigrateChecksumMismatch, LogCodeMigrateApplying,
 		LogCodeMigrateColumnExists, LogCodeMigrateApplied, LogCodeMigrateEntryRemoved,
 	}

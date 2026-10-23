@@ -147,6 +147,9 @@ func openSQLiteStore(dbPath string, identityCfg config.IdentityConfig) (*sqlite.
 	}
 
 	es, err := sqlite.NewEncrypted(dbPath, key, backend, slog.Default())
+	if errors.Is(err, sqlite.ErrDatabaseKeyMismatch) {
+		return nil, fmt.Errorf("open encrypted store: %w; the identity in %s did not write it: point identity.data_dir at the identity.json that did", err, dataDir)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open encrypted store: %w", err)
 	}

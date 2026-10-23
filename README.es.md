@@ -331,6 +331,14 @@ el dashboard en <http://127.0.0.1:9090/tables>, o consulta la copia de trabajo
 descifrada con `sqlite3` mientras kite-collector la tiene abierta:
 [docs/sqlite-cheatsheet.md](docs/sqlite-cheatsheet.md) (en inglés).
 
+Si `kite.db` resulta estar dañado, kite-collector lo aparta como
+`kite.db.corrupt-<hora UTC>` (sigue cifrado; conserva los tres más recientes),
+crea una base de datos nueva y reconstruye el inventario en los siguientes
+escaneos. `kite-collector doctor` reporta el reemplazo. El archivo
+`kite.db.keyid` junto a la base registra con la llave de qué identidad se
+cifró, así que una base escrita por otra identidad se reporta en lugar de
+apartarse.
+
 ## Integración con la plataforma
 
 kite-collector puede alimentar al [Vulnertrack Intelligence Engine](https://github.com/VulnerTrack/vulnertrack-intelligence-engine) para que su inventario sea la fuente de verdad de las herramientas que lo consumen:

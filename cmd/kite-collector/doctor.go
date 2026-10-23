@@ -439,12 +439,16 @@ func doctorDatabaseCheck(ctx context.Context, dbPath string) doctorCheck {
 	encStore, err := openSQLiteStore(dbPath, config.IdentityConfig{})
 	if err != nil {
 		c.Detail = "open failed: " + err.Error()
-		if errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "permission denied") {
+		switch {
+		case errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "permission denied"):
 			// The store is intact but this invocation lacks rights — an
 			// observer limitation, not an agent fault.
 			c.Status = doctorWarn
 			c.Hint = "a root-installed service owns its store; re-run doctor with sudo (or --user for a per-user install)"
-		} else {
+		case errors.Is(err, sqlite.ErrDatabaseKeyMismatch):
+			c.Status = doctorFail
+			c.Hint = "the database is intact but was encrypted by another agent identity; point identity.data_dir at the identity.json that wrote it"
+		default:
 			c.Status = doctorFail
 			c.Hint = "the store may be corrupt or locked by another writer; check file permissions and disk space"
 		}
@@ -473,11 +477,23 @@ func doctorDatabaseCheck(ctx context.Context, dbPath string) doctorCheck {
 		c.Status = doctorWarn
 		c.Detail = fmt.Sprintf("%s · %s pending", fmtByteSize(fi.Size()), plural.Count(pending, "migration"))
 		c.Hint = "applied automatically on the next run; force now with: kite-collector migrate"
-		return c
+	} else {
+		c.Status = doctorPass
+		c.Detail = fmt.Sprintf("%s · %s applied", fmtByteSize(fi.Size()), plural.Count(len(infos), "migration"))
 	}
-	c.Status = doctorPass
-	c.Detail = fmt.Sprintf("%s · %s applied", fmtByteSize(fi.Size()), plural.Count(len(infos), "migration"))
+	if backups := sqlite.QuarantinedBackups(dbPath); len(backups) > 0 {
+		c.Status = doctorWarn
+		c.Detail += " · replaced a corrupt database, kept at " + backups[len(backups)-1]
+		c.Hint = joinHints(c.Hint, "the agent started a new database and rebuilds the inventory on its next scans; delete the .corrupt- backups once you no longer need them")
+	}
 	return c
+}
+
+func joinHints(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 func doctorCertificatesCheck(certsDir string, state installer.State) doctorCheck {

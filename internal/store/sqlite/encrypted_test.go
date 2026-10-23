@@ -96,10 +96,16 @@ func TestNewEncrypted_ReopenWithWrongKeyFails(t *testing.T) {
 	require.NoError(t, es.Migrate(context.Background()))
 	require.NoError(t, es.Close())
 
-	// Reopen with key2 — should fail.
+	// Reopen with key2 — should fail, and must not mistake the healthy
+	// database for a corrupt one and move it aside.
+	before, err := os.ReadFile(encPath)
+	require.NoError(t, err)
 	_, err = NewEncrypted(encPath, key2, "tpm", slog.Default())
-	require.Error(t, err, "opening with wrong key must fail")
-	assert.Contains(t, err.Error(), "decrypt")
+	require.ErrorIs(t, err, ErrDatabaseKeyMismatch)
+	after, err := os.ReadFile(encPath)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	assert.Empty(t, QuarantinedBackups(encPath))
 }
 
 func TestNewEncrypted_RejectsInvalidKeyLength(t *testing.T) {
